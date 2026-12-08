@@ -2699,14 +2699,16 @@
       if (out.quotaIds.length) out.message += ` [한도 종류: ${[...new Set(out.quotaIds)].join(", ")}]`;
       return out;
     }
-    async function runGemini(apiKey, contents, onText, useSearch = true, statusTarget = statusEl, autoNoSearch = true) {
+    async function runGemini(apiKey, contents, onText, useSearch = true, statusTarget = statusEl, autoNoSearch = true, smart = false) {
       // 오늘 웹검색이 막힌 게 확인됐으면 검색 없이 바로 진행(교육 조사 본문은 자체적으로 배너 붙여 처리 → autoNoSearch=false)
       if (useSearch && autoNoSearch && isSearchExhausted()) useSearch = false;
       // 1차: 모델을 돌아가며 시도(503 혼잡이면 같은 모델 최대 3번, 429 한도면 바로 다음 모델)
       // 2차: 전부 막히면 한 번 더 길게 쉬었다가 전체를 다시 돈다 → 순간 혼잡은 대부분 여기서 풀림
       const say = (t) => { if (statusTarget) statusTarget.textContent = t; };
       let bestErr = null, lastErr = null, allQuota = true, allDaily = true, maxDelay = 0;
-      const base = useSearch ? MODELS : MODELS_LIGHT;
+      // smart: 검색 없이 긴 보고서를 쓸 때는 가벼운 Lite보다 똑똑한 Flash부터(하루 한도 작음 → 막히면 Lite로 자동 전환)
+      const SMART_FIRST = ["gemini-3.8-flash", "gemini-3.6-flash"];
+      const base = useSearch ? MODELS : smart ? [...SMART_FIRST, ...MODELS_LIGHT.filter((m) => !SMART_FIRST.includes(m))] : MODELS_LIGHT;
       const pref = getModelPref();
       // 고른 모델 먼저, 나머지는 예비. 검색 작업인데 검색 못 하는 모델(3.x·Gemma)을 골랐으면 무시하고 기본 순서로
       const prefOk = pref !== "auto" && (!useSearch || SEARCH_MODELS.has(pref));
@@ -2953,6 +2955,7 @@
       // 사용자가 자유롭게 적은 요청 — 위 옵션과 충돌하면 이쪽을 우선
       const custom = customEl.value.trim();
       const customBlock = custom ? `\n[사용자 추가 요청 — 위 조건과 충돌하면 이 요청을 우선해서 반영]\n${custom}` : "";
+      const deep = outtypeEl.value === "research" || depthEl.value === "detailed";
       return `너는 기업 교육 기획을 돕는 리서처야. 조사 주제: '${topic}'.${ctx}
 웹 검색으로 최신 정보를 확인한 뒤, 아래 항목을 조사해서 보고서로 정리해줘.
 
@@ -2963,10 +2966,16 @@ ${lines}
 분량: ${DEPTH_TEXT[depthEl.value]}${filterBlock}${customBlock}
 
 [출력 형식 — 반드시 지킬 것]
-- 모든 내용은 짧은 불릿("- ")으로만. 줄글 문단은 절대 쓰지 마.
+${deep ? `- 깊이 있는 리서치 보고서로 써. 요약하지 말고, 기획자가 이것만 보고 바로 기획안을 쓸 수 있을 만큼 구체적으로.
+- 모든 내용은 불릿("- ")으로. 각 불릿은 "- **핵심어**: 설명" 형태로, 1~2문장(120자 안팎)에 무엇·왜·어떻게·예시/수치까지 담아.
+- "중요함", "필요함"처럼 뻔한 말로 끝내지 말고 구체적인 방법·기준·사례·도구명·수치(범위)를 넣어.
+- 맨 위 "## 한눈에 보기": 핵심 결론 4~5개 불릿.
+- 각 조사 항목은 "## 1. 제목" 소제목 + 그 아래 불릿 ${outtypeEl.value === "research" && depthEl.value === "detailed" ? "10~14" : "8~10"}개. 비교·정리가 필요한 내용은 마크다운 표를 추가로 써도 좋아.
+- 각 조사 항목의 마지막 불릿은 "- **시사점**: 우리 회사 교육 기획에 주는 의미" 한 개.
+- "###" 소제목은 쓰지 마("##"만 사용).` : `- 모든 내용은 짧은 불릿("- ")으로만. 줄글 문단은 절대 쓰지 마.
 - 한 불릿 = 한 줄(40자 이내), 한 가지 정보만. 문장은 "~함/~임/~필요" 같은 간결한 명사형으로 끝내.
 - 맨 위 "## 한눈에 보기": 핵심을 정확히 3개 불릿으로, 각 한 줄.
-- 각 조사 항목은 "## 1. 제목" 소제목 + 그 아래 불릿 ${depthEl.value === "brief" ? "2~3" : depthEl.value === "detailed" ? "5~8" : "3~5"}개.
+- 각 조사 항목은 "## 1. 제목" 소제목 + 그 아래 불릿 ${depthEl.value === "brief" ? "2~3" : depthEl.value === "detailed" ? "5~8" : "3~5"}개.`}
 - 핵심 단어만 **굵게**.
 - 근거 있는 불릿은 끝에 (출처: 매체명).
 - 본문에는 URL·링크를 직접 쓰지 마. 지어낸 주소는 깨질 수 있어. 실제 링크는 시스템이 '검색 출처'로 따로 보여줘.${curriculumRule}${newsRule}${timelineRule}${chartRule}${todoRule}
@@ -3167,8 +3176,9 @@ ${lines}
 
 [중요] 지금은 웹검색을 쓸 수 없어. 네가 이미 알고 있는 일반 지식으로만 작성해.
 - 출처 링크·URL·기사 제목·구체적 통계 수치·최신 사례를 지어내지 마. 확실하지 않은 수치는 '추정'이라고 밝혀.
-- 최신 동향은 '최신 정보는 웹 확인 필요'라고 표시해.`;
-    const NO_SEARCH_BANNER = '<div class="guide-tip" style="margin:0 0 14px;">⚠️ <b>오늘 웹검색 한도를 다 써서 검색 없이 AI 지식만으로 작성했어요.</b> 최신 동향·수치·사례는 직접 확인이 필요해요. 한국시간 오후 4~5시쯤 한도가 초기화되면 다시 조사해 보세요.</div>';
+- 최신 동향은 '최신 정보는 웹 확인 필요'라고 표시해.
+- 그렇다고 뭉뚱그리지 마. 널리 알려진 프레임워크·방법론·도구·교육 설계 방식·일반적 사례는 이름과 함께 구체적으로 써.`;
+    const NO_SEARCH_BANNER = '<div class="guide-tip" style="margin:0 0 14px;">⚠️ <b>지금 API 키로는 웹검색을 쓸 수 없어서 AI 지식만으로 작성했어요.</b> 최신 동향·수치·사례·출처는 직접 확인이 필요해요. (무료 키는 Google이 웹검색 한도를 0으로 막아둠 — 결제 등록 시 검색 가능)</div>';
 
     async function research() {
       const apiKey = apiKeyEl.value.trim();
@@ -3206,7 +3216,7 @@ ${lines}
           if (!e.allQuota) throw e;
           noSearch = true;
           statusEl.textContent = "웹검색 한도 초과 → 검색 없이 작성으로 전환…";
-          res = await runGemini(apiKey, [userTurn(prompt + NO_SEARCH_RULE)], onText, false);
+          res = await runGemini(apiKey, [userTurn(prompt + NO_SEARCH_RULE)], onText, false, statusEl, true, true);
         }
         const { text, cites } = res;
         if (!text) { reportEl.textContent = "(빈 응답)"; statusEl.textContent = ""; return; }
